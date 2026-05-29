@@ -76,6 +76,9 @@ export function useSwarmSocket() {
           message: 'Connected to Jarvis Swarm',
         })
 
+        // Expose WebSocket for store actions (LivingWorld controls, etc.)
+        ;(window as any).__swarm_ws = ws
+
         // Subscribe to events
         ws.send(JSON.stringify({ type: 'subscribe', channels: ['agents', 'universe', 'memory'] }))
       }

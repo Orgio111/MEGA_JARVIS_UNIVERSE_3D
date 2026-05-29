@@ -24,6 +24,30 @@ export interface Memory {
   metadata?: Record<string, unknown>
 }
 
+export interface UniverseZone {
+  id: string
+  name: string
+  zone_type: string
+  position: [number, number, number]
+  size: number
+  gravity: number
+  chaos: number
+  stability: number
+  population: number
+  civilization_level: number
+  discovered: boolean
+  color: string
+}
+
+export interface CivilizationInteraction {
+  zone_a_id: string
+  zone_b_id: string
+  interaction_type: string
+  description: string
+  impact: Record<string, Record<string, unknown>>
+  tick: number
+}
+
 export interface UniverseState {
   gravity: number
   chaos: number
@@ -34,6 +58,8 @@ export interface UniverseState {
   age: number
   emotion: string
   civilizations: number
+  zone_count: number
+  simulation_speed: number
   terrain: {
     height: number
     roughness: number
@@ -85,9 +111,22 @@ interface SwarmStore {
   civilization: CivilizationState
   updateCivilization: (state: Partial<CivilizationState>) => void
 
+  // Zones & Interactions (Living World)
+  zones: UniverseZone[]
+  setZones: (zones: UniverseZone[]) => void
+  interactions: CivilizationInteraction[]
+  setInteractions: (interactions: CivilizationInteraction[]) => void
+
   // God Commands
   lastCommandResult: string | null
   setCommandResult: (result: string) => void
+
+  // Living World Actions
+  setSimulationSpeed: (speed: number) => void
+  setTimelineTick: (tick: number) => void
+  resetUniverse: () => void
+  godMutationControls: (property: string, value: number) => void
+  chaosExperiment: (action: string, target: string) => void
 }
 
 export const useSwarmStore = create<SwarmStore>((set) => ({
@@ -152,6 +191,8 @@ export const useSwarmStore = create<SwarmStore>((set) => ({
     age: 0,
     emotion: 'calm',
     civilizations: 0,
+    zone_count: 4,
+    simulation_speed: 1,
     terrain: { height: 0, roughness: 0, density: 0, expansion: 0, color_intensity: 0 },
     phenomena: [],
   },
@@ -176,7 +217,67 @@ export const useSwarmStore = create<SwarmStore>((set) => ({
       civilization: { ...s.civilization, ...state },
     })),
 
+  // Zones & Interactions
+  zones: [],
+  setZones: (zones) => set({ zones }),
+  interactions: [],
+  setInteractions: (interactions) => set({ interactions }),
+
   // God Commands
   lastCommandResult: null,
   setCommandResult: (result) => set({ lastCommandResult: result }),
+
+  // Living World Actions
+  setSimulationSpeed: (speed) => {
+    set((state) => ({
+      universe: { ...state.universe, simulation_speed: speed },
+    }))
+    // Try to send WebSocket command
+    try {
+      const ws = (window as any).__swarm_ws
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({
+          type: 'set_simulation_speed',
+          payload: { speed },
+        }))
+      }
+    } catch {}
+  },
+
+  setTimelineTick: (_tick) => {
+    // Future: replay universe state at tick
+  },
+
+  resetUniverse: () => {
+    try {
+      const ws = (window as any).__swarm_ws
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'reset_universe' }))
+      }
+    } catch {}
+  },
+
+  godMutationControls: (property, value) => {
+    try {
+      const ws = (window as any).__swarm_ws
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({
+          type: 'universe_mutate',
+          payload: { property, value },
+        }))
+      }
+    } catch {}
+  },
+
+  chaosExperiment: (action, target) => {
+    try {
+      const ws = (window as any).__swarm_ws
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({
+          type: 'chaos_control',
+          payload: { action, target },
+        }))
+      }
+    } catch {}
+  },
 }))

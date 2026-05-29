@@ -172,6 +172,11 @@ async def _dispatch_agent(agent_type: str, payload: str, memories: list) -> str:
         return response
 
 
+def get_active_agent_count() -> int:
+    """Get the number of currently active agents."""
+    return len(_active_agents)
+
+
 async def run_competitive_swarm(task: str, num_agents: int = 3) -> dict:
     """Run multiple agents competitively on the same task."""
     agents = []

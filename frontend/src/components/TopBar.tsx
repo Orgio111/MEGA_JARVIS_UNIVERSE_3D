@@ -1,8 +1,9 @@
-import { Cpu, Globe, Database, Terminal, Sparkles } from 'lucide-react'
+import { Cpu, Globe, Database, Terminal, Sparkles, Layers } from 'lucide-react'
 import { useSwarmStore } from '../state/useSwarmStore'
 
 const panels = [
   { id: 'universe' as const, label: 'Universe', icon: Globe },
+  { id: 'world' as const, label: 'World', icon: Layers },
   { id: 'agents' as const, label: 'Agents', icon: Cpu },
   { id: 'memory' as const, label: 'Memory', icon: Database },
   { id: 'logs' as const, label: 'Logs', icon: Terminal },
@@ -10,7 +11,7 @@ const panels = [
 
 interface TopBarProps {
   activePanel: string
-  onPanelChange: (panel: 'universe' | 'agents' | 'memory' | 'logs') => void
+  onPanelChange: (panel: 'universe' | 'world' | 'agents' | 'memory' | 'logs') => void
 }
 
 export function TopBar({ activePanel, onPanelChange }: TopBarProps) {
@@ -23,7 +24,7 @@ export function TopBar({ activePanel, onPanelChange }: TopBarProps) {
         <Sparkles className="w-5 h-5 text-jarvis-accent" />
         <h1 className="text-sm font-semibold tracking-wider uppercase">
           <span className="text-jarvis-accent">Jarvis</span>{' '}
-          <span className="text-jarvis-dim font-normal">Swarm v5</span>
+          <span className="text-jarvis-dim font-normal">God OS</span>
         </h1>
       </div>
 
@@ -55,6 +56,7 @@ export function TopBar({ activePanel, onPanelChange }: TopBarProps) {
       <div className="flex items-center gap-4 text-xs font-mono text-jarvis-dim">
         <span>{agents.length} agents</span>
         <span>🌌 {universe.emotion}</span>
+        <span>⚡ {universe.simulation_speed}x</span>
       </div>
     </header>
   )

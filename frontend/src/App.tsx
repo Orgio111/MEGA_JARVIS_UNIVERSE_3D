@@ -5,12 +5,13 @@ import { Universe3D } from './components/Universe3D'
 import { GodPanel } from './components/GodPanel'
 import { SwarmStream } from './components/SwarmStream'
 import { MemoryDashboard } from './components/MemoryDashboard'
+import { LivingWorld } from './components/LivingWorld'
 import { TopBar } from './components/TopBar'
 
 export function App() {
   const { connect, disconnect } = useSwarmSocket()
   const { isConnected } = useSwarmStore()
-  const [activePanel, setActivePanel] = useState<'universe' | 'agents' | 'memory' | 'logs'>('universe')
+  const [activePanel, setActivePanel] = useState<'universe' | 'world' | 'agents' | 'memory' | 'logs'>('universe')
 
   useEffect(() => {
     connect()
@@ -29,9 +30,10 @@ export function App() {
           <GodPanel />
         </div>
 
-        {/* Center - 3D Universe / Main View */}
-        <div className="flex-1 relative">
+        {/* Center - Main View */}
+        <div className="flex-1 relative overflow-hidden">
           {activePanel === 'universe' && <Universe3D />}
+          {activePanel === 'world' && <LivingWorld />}
           {activePanel === 'agents' && <SwarmStream />}
           {activePanel === 'memory' && <MemoryDashboard />}
           {activePanel === 'logs' && (
