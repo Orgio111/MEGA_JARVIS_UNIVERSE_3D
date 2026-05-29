@@ -52,10 +52,17 @@ async def startup_all():
         from app.llm.nim_client import nim_client
         await nim_client.warmup()
 
-    # ─── Layer 1: Event OS Kernel (must start first) ───────────────
+    # ─── Layer 1: Event OS Kernel + Distributed Event Bus (must start first) ─
     from app.core.event_kernel import event_bus
     await event_bus.start()
-    logger.info("✅ [Layer 1] Event OS Kernel started")
+
+    from app.core.event_bus import distributed_bus
+    await distributed_bus.start()
+
+    from app.core.event_replay import event_recorder
+    await event_recorder.start_recording()
+
+    logger.info("✅ [Layer 1] Event OS Kernel + Distributed Event Bus started")
 
     # ─── Layer 2: Living Memory System ─────────────────────────────
     from app.memory.living_memory import living_memory
@@ -91,6 +98,18 @@ async def startup_all():
     from app.native import init_native_workers
     await init_native_workers()
     logger.info("✅ [Layer 8] Native Worker Gateway Contracts initialized (Python fallbacks active)")
+
+    # ─── Layer 9: NIM Intelligence Layer ───────────────────────────
+    # All NIM modules (model_router, streaming, token_tracker) are lazy-init
+    # and ready. Logging for visibility of configured models:
+    from app.llm.model_router import model_registry
+    registered_models = model_registry.list_models()
+    logger.info(f"✅ [Layer 9] NIM Intelligence Layer ready ({len(registered_models)} models registered)")
+
+    # ─── Layer 10: Execution Tracing + Event Replay ────────────────
+    from app.core.tracing import trace_store
+    from app.core.event_replay import event_log_store
+    logger.info(f"✅ [Layer 10] Execution Tracing + Event Replay ready (trace store: 200, log store: 5000)")
 
     # ─── Final status ──────────────────────────────────────────────
     logger.info(f"🌐 NIM model: {settings.NIM_MODEL}")

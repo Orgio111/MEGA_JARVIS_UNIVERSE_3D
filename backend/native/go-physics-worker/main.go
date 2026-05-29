@@ -16,6 +16,7 @@ import (
 	"math"
 	"math/rand"
 	"sync"
+
 	"time"
 )
 
@@ -101,14 +102,14 @@ type physicsOutput struct {
 
 // ─── Helper ─────────────────────────────────────────────────
 
-func computeEmotion(g, chaos, stab, exp, comp float64) string {
+func computeEmotion(g, chaos, stab, expansion, comp float64) string {
 	if chaos > 0.7 {
 		return "fear"
 	}
 	if stab > 0.8 {
 		return "calm"
 	}
-	if exp > 0.05 {
+	if expansion > 0.05 {
 		return "joy"
 	}
 	if comp > 0.7 {

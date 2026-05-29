@@ -25,6 +25,7 @@ from app.agents.browser import browser_agent
 from app.agents.system import system_agent
 from app.agents.research import research_agent
 from app.core.events import broadcast_agent_update
+from app.core.tracing import trace_store, TraceContext
 from app.native import (
     native_worker_registry,
     PhysicsInput,
@@ -101,7 +102,11 @@ async def run_swarm(task: str, mode: str = "auto") -> dict:
     """
     logger.info(f"Swarm executing task: {task[:100]}...")
 
-    # 1. Spawn a coordinator agent
+    # 1. Create execution trace
+    trace = TraceContext(task=task, mode=mode)
+    plan_span = trace.create_span("plan")
+
+    # 2. Spawn a coordinator agent
     agent = await spawn_agent("coordinator")
     agent.status = "running"
     agent.current_task = task
@@ -110,10 +115,12 @@ async def run_swarm(task: str, mode: str = "auto") -> dict:
         agent.id, "planning", task=task, emotion="focus"
     )
 
-    # 2. Plan the task
+    # 3. Plan the task (with tracing)
     steps = await planner.plan(task)
+    plan_span.finish()
 
-    # 3. Build shared memory context ONCE (reused across all parallel agents)
+    # 4. Build shared memory context ONCE (reused across all parallel agents)
+    memory_span = trace.create_span("memory.search")
     memories = memory_client.search(task, limit=5)
     memory_context = ""
     if memories:
@@ -121,10 +128,13 @@ async def run_swarm(task: str, mode: str = "auto") -> dict:
             f"- {m.get('task', '')[:100]}: score={m.get('score', 0)}"
             for m in memories[:3]
         )
+    memory_span.finish()
 
-    # 4. Execute steps with controlled parallelism
+    # 5. Execute steps with controlled parallelism
     async def _execute_step(step: dict) -> dict:
         """Execute a single step: dispatch, evaluate, broadcast."""
+        step_span = trace.create_span(f"step.{step['type']}",
+                                       metadata={"payload": step.get("payload", "")[:100]})
         async with _step_semaphore:
             await broadcast_agent_update(
                 agent.id, "executing", task=step.get("payload", task)[:100],
@@ -133,6 +143,7 @@ async def run_swarm(task: str, mode: str = "auto") -> dict:
 
             result = await _dispatch_agent(step["type"], step["payload"], memory_context)
             score = evaluator.evaluate(result, task)
+            step_span.finish(error=None if score > 50 else "low_score")
 
             emotion = "joy" if score > 80 else "fear" if score < 40 else "focus"
 
@@ -161,16 +172,20 @@ async def run_swarm(task: str, mode: str = "auto") -> dict:
         agent.score = best_step["score"]
         agent.emotion = "joy" if best_step["score"] > 80 else "fear" if best_step["score"] < 40 else "focus"
 
-    # 4. Select best result
+    # 6. Select best result
     best = best_step if best_step else {"result": "", "score": 0}
 
-    # 5. Store in memory
+    # 7. Store in memory
     if best["score"] > 50:
         memory_client.store_success_pattern(task, str(best["result"]), best["score"])
     else:
         memory_client.store_failure(task, str(best.get("result", "")))
 
-    # 6. Update agent status
+    # 8. Finalize trace
+    trace.finish(score=best["score"])
+    await trace_store.store(trace)
+
+    # 9. Update agent status
     agent.status = "success" if best["score"] > 50 else "failed"
 
     return {
@@ -180,6 +195,7 @@ async def run_swarm(task: str, mode: str = "auto") -> dict:
         "score": best["score"],
         "all_results": results,
         "agent_state": agent.to_dict(),
+        "trace_id": trace.id,
     }
 
 

@@ -1,16 +1,24 @@
 """
 NVIDIA NIM API client — the AI brain of Jarvis.
 Handles LLM reasoning, tool calling, and response generation.
+
+Enhanced with:
+- Dynamic model routing (model_router.py)
+- Token usage tracking & cost optimization (token_tracker.py)
+- Response caching for exact prompt matches
 """
 
 import json
 import logging
+import time
 from typing import Optional
 
 import httpx
 from tenacity import retry, stop_after_attempt, wait_exponential
 
 from app.config import settings
+from app.llm.model_router import model_registry, fallback_executor, ModelRoute, TaskCategory
+from app.llm.token_tracker import token_tracker, response_cache
 
 logger = logging.getLogger(__name__)
 
@@ -81,34 +89,125 @@ class NIMClient:
             "max_tokens": max_tokens,
         })
 
-    async def get_response(self, prompt: str, system_prompt: Optional[str] = None) -> str:
-        """Simple helper to get a text response from the LLM."""
+    async def get_response(self, prompt: str, system_prompt: Optional[str] = None,
+                           model: Optional[str] = None,
+                           use_cache: bool = True) -> str:
+        """Get a text response from the LLM with model routing and caching.
+        
+        Args:
+            prompt: The prompt to send
+            system_prompt: Optional system prompt
+            model: Override the model (otherwise auto-routed)
+            use_cache: Whether to check the response cache first
+        """
+        # Route to appropriate model
+        route = model_registry.route(prompt, preferred_model=model)
         messages = []
         if system_prompt:
             messages.append({"role": "system", "content": system_prompt})
         messages.append({"role": "user", "content": prompt})
 
-        result = await self.chat(messages)
-        try:
-            return result["choices"][0]["message"]["content"]
-        except (KeyError, IndexError):
-            return f"[NIM Error: {result.get('error', 'unknown')}]"
+        # Check cache
+        if use_cache:
+            cached = response_cache.get(prompt, system_prompt, route.primary, 0.7)
+            if cached:
+                token_tracker.record_usage(
+                    model=route.primary,
+                    prompt_tokens=token_tracker.estimate_tokens(prompt),
+                    completion_tokens=token_tracker.estimate_tokens(cached),
+                    category=route.category,
+                )
+                return cached
 
-    async def structured_response(self, prompt: str, system_prompt: str) -> dict:
-        """Get a structured JSON response from the LLM."""
+        start = time.time()
+        result = await fallback_executor.execute_with_fallback(
+            route=route,
+            messages=messages,
+            temperature=0.7,
+        )
+        duration = (time.time() - start) * 1000
+
+        try:
+            content = result["choices"][0]["message"]["content"]
+            prompt_tokens = token_tracker.estimate_tokens(prompt)
+            completion_tokens = token_tracker.estimate_tokens(content)
+
+            # Track usage
+            token_tracker.record_usage(
+                model=route.primary,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                duration_ms=duration,
+                category=route.category,
+            )
+
+            # Cache for future
+            if use_cache:
+                response_cache.set(prompt, content, route.primary, system_prompt,
+                                   prompt_tokens=prompt_tokens,
+                                   completion_tokens=completion_tokens)
+
+            return content
+        except (KeyError, IndexError):
+            error_msg = f"[NIM Error: {result.get('error', 'unknown')}]"
+            logger.error(error_msg)
+            return error_msg
+
+    async def structured_response(self, prompt: str, system_prompt: str,
+                                   model: Optional[str] = None) -> dict:
+        """Get a structured JSON response from the LLM with model routing.
+        
+        Routes to a model that supports structured output.
+        """
+        # Route with structured output requirement
+        route = model_registry.route(prompt, preferred_model=model, require_structured=True)
         messages = [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": prompt + "\n\nRespond in JSON format only."},
         ]
-        result = await self.chat(messages, temperature=0.2)
+
+        # Check cache
+        cached = response_cache.get(prompt, system_prompt, route.primary, 0.2)
+        if cached:
+            try:
+                return json.loads(cached)
+            except json.JSONDecodeError:
+                pass
+
+        start = time.time()
+        result = await fallback_executor.execute_with_fallback(
+            route=route,
+            messages=messages,
+            temperature=0.2,
+        )
+        duration = (time.time() - start) * 1000
+
         try:
             content = result["choices"][0]["message"]["content"]
+
+            # Track usage
+            token_tracker.record_usage(
+                model=route.primary,
+                prompt_tokens=token_tracker.estimate_tokens(prompt),
+                completion_tokens=token_tracker.estimate_tokens(content),
+                duration_ms=duration,
+                category=route.category,
+            )
+
             # Extract JSON from markdown if present
             if "```json" in content:
                 content = content.split("```json")[1].split("```")[0].strip()
             elif "```" in content:
                 content = content.split("```")[1].split("```")[0].strip()
-            return json.loads(content)
+
+            parsed = json.loads(content)
+
+            # Cache successful parse
+            response_cache.set(prompt, content, route.primary, system_prompt,
+                               prompt_tokens=token_tracker.estimate_tokens(prompt),
+                               completion_tokens=token_tracker.estimate_tokens(content))
+
+            return parsed
         except (KeyError, IndexError, json.JSONDecodeError) as e:
             return {"error": f"Failed to parse structured response: {e}"}
 
