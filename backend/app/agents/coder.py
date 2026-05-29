@@ -28,7 +28,7 @@ class CoderAgent:
         """Execute a coding task."""
         full_prompt = task + context
 
-        response = nim_client.get_response(
+        response = await nim_client.get_response(
             prompt=full_prompt,
             system_prompt=CODER_SYSTEM_PROMPT,
         )
@@ -36,7 +36,7 @@ class CoderAgent:
 
     async def review_code(self, code: str, task: str = "") -> str:
         """Review code and suggest improvements."""
-        response = nim_client.get_response(
+        response = await nim_client.get_response(
             prompt=f"""Review this code and suggest improvements:
 
 Task context: {task}
@@ -58,7 +58,7 @@ Analyze for:
 
     async def debug(self, code: str, error: str) -> str:
         """Debug code and provide a fix."""
-        response = nim_client.get_response(
+        response = await nim_client.get_response(
             prompt=f"""Debug this code:
 
 Code:

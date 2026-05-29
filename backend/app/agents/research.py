@@ -16,7 +16,7 @@ class ResearchAgent:
         """Execute a research/analysis task."""
         full_prompt = task + context
 
-        response = nim_client.get_response(
+        response = await nim_client.get_response(
             prompt=full_prompt,
             system_prompt="""You are a world-class research scientist and analyst.
 Your responses are thorough, well-structured, and evidence-based.
@@ -33,7 +33,7 @@ Structure your research as:
         """Synthesize information from multiple sources."""
         sources_text = "\n\n".join([f"Source {i+1}: {s}" for i, s in enumerate(sources)])
 
-        response = nim_client.get_response(
+        response = await nim_client.get_response(
             prompt=f"""Synthesize the following sources to answer: {question}
 
 Sources:
@@ -50,7 +50,7 @@ Provide:
 
     async def analyze_trends(self, data: str, domain: str) -> str:
         """Analyze trends in data within a domain."""
-        response = nim_client.get_response(
+        response = await nim_client.get_response(
             prompt=f"""Analyze trends in this {domain} data:
 
 {data[:3000]}

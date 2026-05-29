@@ -9,7 +9,9 @@ export function useSwarmSocket() {
   const wsRef = useRef<WebSocket | null>(null)
   const reconnectAttemptRef = useRef(0)
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const initTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const mountedRef = useRef(true)
+  const connectAttemptsRef = useRef(0)
 
   // Use refs for mutual function references to avoid temporal dead zone issues
   const connectRef = useRef<() => void>(() => {})
@@ -57,12 +59,30 @@ export function useSwarmSocket() {
   scheduleReconnectRef.current = scheduleReconnect
 
   const connect = useCallback(() => {
-    if (!mountedRef.current) return
+    // Reset mountedRef on first connect call
+    mountedRef.current = true
     if (wsRef.current?.readyState === WebSocket.OPEN) return
     if (wsRef.current?.readyState === WebSocket.CONNECTING) return
 
+    // Skip the first mount in React 18 StrictMode (double-mount) to prevent
+    // "WebSocket is closed before the connection is established" error.
+    // The first mount creates a WebSocket, StrictMode unmount closes it,
+    // then the second mount creates a fresh one. By deferring with setTimeout(0),
+    // we skip the first mount entirely since StrictMode cleanup runs synchronously.
+    connectAttemptsRef.current += 1
+    if (connectAttemptsRef.current === 1) {
+      // First call is from StrictMode's initial mount — defer to next tick
+      initTimerRef.current = setTimeout(() => {
+        initTimerRef.current = null
+        connectRef.current()
+      }, 0)
+      return
+    }
+
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const wsUrl = `${protocol}//${window.location.host}/ws`
+    // Connect directly to backend (port 8000) instead of via Vite proxy
+    // Vite 8's proxy doesn't reliably forward WebSocket upgrade requests
+    const wsUrl = `${protocol}//${window.location.hostname}:8000/ws`
 
     try {
       const ws = new WebSocket(wsUrl)
@@ -139,13 +159,29 @@ export function useSwarmSocket() {
               })
               break
 
-            case 'task_complete':
+            case 'task_complete': {
+              const result = msg.data?.result
+              const bestResult = result?.best_result || ''
+              const score = result?.score
+              const taskName = msg.data?.task || ''
+              // Summary line in collapsed view
+              let message = `Task completed: ${taskName.substring(0, 50)}`
+              if (score !== undefined && score !== null) message += ` [Score: ${score}]`
+              // Short preview (first 80 chars) for collapsed line context
+              if (bestResult) {
+                const preview = bestResult.substring(0, 80).replace(/\n/g, ' ')
+                message += ` — "${preview}${bestResult.length > 80 ? '...' : ''}"`
+              }
               addLog({
                 timestamp: new Date().toLocaleTimeString(),
                 level: 'success',
-                message: `Task completed: ${msg.data?.task?.substring(0, 50) || ''}`,
+                message,
+                response: bestResult || undefined,  // Full text only in expanded panel
+                taskName: taskName || undefined,
+                score: score ?? undefined,
               })
               break
+            }
 
             case 'task_error':
               addLog({
@@ -195,6 +231,10 @@ export function useSwarmSocket() {
 
   const disconnect = useCallback(() => {
     mountedRef.current = false
+    if (initTimerRef.current) {
+      clearTimeout(initTimerRef.current)
+      initTimerRef.current = null
+    }
     if (reconnectTimerRef.current) {
       clearTimeout(reconnectTimerRef.current)
       reconnectTimerRef.current = null

@@ -52,7 +52,7 @@ class Evaluator:
 
     async def llm_evaluate(self, task: str, result: str) -> dict:
         """Use LLM for deeper quality evaluation."""
-        response = nim_client.structured_response(
+        response = await nim_client.structured_response(
             prompt=f"""Evaluate this AI execution result.
 
 Task:

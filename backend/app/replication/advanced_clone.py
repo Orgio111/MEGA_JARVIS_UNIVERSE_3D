@@ -344,7 +344,7 @@ class AdvancedCloneEngine:
 
     async def evolve_config(self, current_config: dict) -> dict:
         """Evolve system configuration through LLM mutation."""
-        response = nim_client.structured_response(
+        response = await nim_client.structured_response(
             prompt=f"""Evolve this AI system configuration. Suggest beneficial mutations:
             
 Current config:

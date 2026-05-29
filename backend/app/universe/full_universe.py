@@ -17,6 +17,14 @@ from dataclasses import dataclass, field
 from app.config import settings
 from app.memory.qdrant_client import memory_client
 from app.core.events import broadcast_universe_state
+from app.native import (
+    native_worker_registry,
+    WorkerType,
+    PhysicsInput,
+    TickInput,
+    MemorySample,
+    ZoneState as ContractZoneState,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -493,14 +501,20 @@ class CivilizationInteractionEngine:
 
 
 class FullUniverse:
-    """Orchestrates the complete universe simulation."""
+    """Orchestrates the complete universe simulation.
+    
+    Supports optional delegation to native (Rust/Go) worker contracts
+    for high-performance physics and simulation computation.
+    Set ``use_native_workers=True`` to enable; defaults to Python (no breakage).
+    """
 
-    def __init__(self):
+    def __init__(self, use_native_workers: bool = False):
         self.zone_manager = ZoneManager()
         self.tick_engine = SimulationTickEngine()
         self.physics_mutation = PhysicsMutationEngine()
         self.interaction_engine = CivilizationInteractionEngine(self.zone_manager)
         self._state_history: list[dict] = []
+        self.use_native_workers = use_native_workers  # Opt-in: off by default, no API breakage
 
     async def start(self, tick_rate: float = 1.0):
         """Start the full universe simulation."""
@@ -514,26 +528,97 @@ class FullUniverse:
         logger.info("Full universe simulation stopped")
 
     async def execute_tick(self, memories: Optional[list] = None) -> dict:
-        """Execute one complete universe tick."""
+        """Execute one complete universe tick.
+        
+        When ``use_native_workers=True``, delegates physics and simulation
+        computation to the registered native worker (fallback Python if none).
+        """
         tick = self.tick_engine.get_current_tick()
 
-        # Update all zones
+        if self.use_native_workers and native_worker_registry.is_healthy(WorkerType.PHYSICS):
+            return await self._execute_native_tick(tick, memories)
+
+        # ── Standard Python path (unchanged) ──────────────────
         zone_updates = []
         for zone in self.zone_manager.zones.values():
-            # Check for physics mutations
             mutation = self.physics_mutation.check_mutation(zone, tick, memories)
             if mutation:
                 zone_updates.append(mutation.to_dict())
 
-        # Detect interactions
         interactions = self.interaction_engine.detect_interactions(tick)
 
-        # Record state
         state = {
             "tick": tick,
             "zones": self.zone_manager.get_discovered_zones(),
             "mutations": zone_updates,
             "interactions": [i.to_dict() for i in interactions],
+        }
+        self._state_history.append(state)
+        if len(self._state_history) > 200:
+            self._state_history = self._state_history[-200:]
+
+        await broadcast_universe_state(state)
+        return state
+
+    async def _execute_native_tick(self, tick: int, memories: Optional[list] = None) -> dict:
+        """Execute a tick through the native worker registry (contract gateway).
+        
+        Falls back to Python implementations when no native module is registered.
+        This path will be used when Rust/Go workers ship.
+        """
+        # Convert memories to contract format
+        memory_samples = []
+        if memories:
+            for m in memories:
+                memory_samples.append(MemorySample(
+                    task=m.get("task", ""),
+                    result=m.get("result", ""),
+                    score=m.get("score", 50),
+                    metadata=m.get("metadata", {}),
+                ))
+
+        # Convert zones to contract format
+        zone_states = []
+        for z in self.zone_manager.zones.values():
+            zone_states.append(ContractZoneState(
+                id=z.id,
+                name=z.name,
+                zone_type=z.zone_type.value if hasattr(z.zone_type, 'value') else z.zone_type,
+                position=list(z.position),
+                size=z.size,
+                gravity=z.gravity,
+                chaos=z.chaos,
+                stability=z.stability,
+                population=z.population,
+                civilization_level=z.civilization_level,
+            ))
+
+        # Dispatch through the simulation contract
+        tick_output = await native_worker_registry.dispatch_tick(
+            TickInput(
+                current_tick=tick,
+                zones=zone_states,
+                memories=memory_samples,
+            )
+        )
+
+        # Map contract output back to zone updates
+        zone_updates = []
+        for mut in tick_output.mutations:
+            zone_updates.append({
+                "zone_id": mut.zone_id,
+                "property": mut.property,
+                "old_value": mut.old_value,
+                "new_value": mut.new_value,
+                "cause": mut.cause,
+            })
+
+        state = {
+            "tick": tick_output.tick,
+            "zones": [zs.__dict__ for zs in tick_output.zones_updated],
+            "mutations": zone_updates,
+            "interactions": [i.__dict__ for i in tick_output.interactions],
+            "native_duration_ms": tick_output.duration_ms,
         }
         self._state_history.append(state)
         if len(self._state_history) > 200:

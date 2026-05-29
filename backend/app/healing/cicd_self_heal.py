@@ -50,7 +50,7 @@ class SelfHealingPipeline:
             error = result.get("error", "Unknown error")
             logger.warning(f"Command failed: {command[:50]}... Error: {error[:100]}")
 
-            diagnosis = self._diagnose(error, command)
+            diagnosis = await self._diagnose(error, command)
             fix = self._generate_fix(diagnosis)
 
             if fix:
@@ -88,9 +88,9 @@ class SelfHealingPipeline:
         except Exception as e:
             return {"success": False, "error": str(e)}
 
-    def _diagnose(self, error: str, context: str) -> str:
+    async def _diagnose(self, error: str, context: str) -> str:
         """Use LLM to diagnose the root cause of a failure."""
-        response = nim_client.get_response(
+        response = await nim_client.get_response(
             prompt=f"""Diagnose this CI/CD failure:
 
 Command: {context}

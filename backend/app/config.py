@@ -9,7 +9,7 @@ class Settings:
 
     # NVIDIA NIM
     NVIDIA_API_KEY: str = os.getenv("NVIDIA_API_KEY", "")
-    NIM_MODEL: str = os.getenv("NIM_MODEL", "meta/llama-3.1-70b-instruct")
+    NIM_MODEL: str = os.getenv("NIM_MODEL", "deepseek-ai/deepseek-v4-flash")
     NIM_URL: str = "https://integrate.api.nvidia.com/v1/chat/completions"
 
     # Qdrant
@@ -28,13 +28,24 @@ class Settings:
 
     # Swarm
     MAX_AGENTS: int = 10
-    MAX_RETRIES: int = 3
+    MAX_RETRIES: int = 2
     SCORE_THRESHOLD: float = 80.0
     EMBEDDING_DIM: int = 384
+
+    # NIM Concurrency & Timeouts
+    NIM_MAX_CONCURRENT: int = int(os.getenv("NIM_MAX_CONCURRENT", "5"))
+    NIM_TIMEOUT_SECONDS: int = int(os.getenv("NIM_TIMEOUT_SECONDS", "30"))
+    SWARM_MAX_PARALLEL_STEPS: int = int(os.getenv("SWARM_MAX_PARALLEL_STEPS", "5"))
+
+    # WebSocket Backpressure
+    WS_SEND_QUEUE_MAXSIZE: int = int(os.getenv("WS_SEND_QUEUE_MAXSIZE", "50"))
 
     # Self-replication
     REPLICATION_THRESHOLD_LOAD: float = 0.8
     REPLICATION_BASE_PATH: str = "./replicas"
+
+    # Native Modules (Rust/Go gateway contracts)
+    NATIVE_MODULES_PATH: str = os.getenv("NATIVE_MODULES_PATH", "")  # Path to .so/.dll files
 
     # Universe
     UNIVERSE_GRAVITY_BASE: float = 0.01

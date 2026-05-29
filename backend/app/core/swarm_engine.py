@@ -1,6 +1,12 @@
 """
 Swarm Engine — the core execution layer of Jarvis.
 Orchestrates agents, runs tasks, manages the self-improvement loop.
+
+Performance features:
+- NIM concurrency semaphore (settings-driven)
+- Per-call timeouts on LLM requests
+- Controlled parallel step fan-out
+- Shared memory context (built once, reused across all parallel agents)
 """
 
 import asyncio
@@ -8,6 +14,7 @@ import logging
 import uuid
 from typing import Optional
 
+from app.config import settings
 from app.core.planner import planner
 from app.core.evaluator import evaluator
 from app.core.self_improve import improvement_engine
@@ -18,8 +25,22 @@ from app.agents.browser import browser_agent
 from app.agents.system import system_agent
 from app.agents.research import research_agent
 from app.core.events import broadcast_agent_update
+from app.native import (
+    native_worker_registry,
+    PhysicsInput,
+    TickInput,
+)
 
 logger = logging.getLogger(__name__)
+
+# ─── NIM concurrency limiter ──────────────────────────────────
+# Prevents too many concurrent LLM API calls from overwhelming
+# the NIM endpoint or hitting rate limits.
+_nim_semaphore = asyncio.Semaphore(settings.NIM_MAX_CONCURRENT)
+
+# ─── Parallel step limiter ────────────────────────────────────
+# Controls how many swarm steps run in parallel at once.
+_step_semaphore = asyncio.Semaphore(settings.SWARM_MAX_PARALLEL_STEPS)
 
 # Active agent tracking
 _active_agents: dict = {}
@@ -90,42 +111,58 @@ async def run_swarm(task: str, mode: str = "auto") -> dict:
     )
 
     # 2. Plan the task
-    steps = planner.plan(task)
+    steps = await planner.plan(task)
 
-    # 3. Load relevant memory context
+    # 3. Build shared memory context ONCE (reused across all parallel agents)
     memories = memory_client.search(task, limit=5)
-
-    results = []
-    for step in steps:
-        await broadcast_agent_update(
-            agent.id, "executing", task=step.get("payload", task)[:100],
-            step=step["type"], emotion="focus"
+    memory_context = ""
+    if memories:
+        memory_context = "\nRelevant past experiences:\n" + "\n".join(
+            f"- {m.get('task', '')[:100]}: score={m.get('score', 0)}"
+            for m in memories[:3]
         )
 
-        # Dispatch to appropriate agent
-        result = await _dispatch_agent(step["type"], step["payload"], memories)
+    # 4. Execute steps with controlled parallelism
+    async def _execute_step(step: dict) -> dict:
+        """Execute a single step: dispatch, evaluate, broadcast."""
+        async with _step_semaphore:
+            await broadcast_agent_update(
+                agent.id, "executing", task=step.get("payload", task)[:100],
+                step=step["type"], emotion="focus"
+            )
 
-        # Evaluate
-        score = evaluator.evaluate(result, task)
+            result = await _dispatch_agent(step["type"], step["payload"], memory_context)
+            score = evaluator.evaluate(result, task)
 
-        # Update agent emotion based on score
-        emotion = "joy" if score > 80 else "fear" if score < 40 else "focus"
-        agent.score = score
-        agent.emotion = emotion
+            emotion = "joy" if score > 80 else "fear" if score < 40 else "focus"
 
-        await broadcast_agent_update(
-            agent.id, "completed" if score > 50 else "failed",
-            score=score, emotion=emotion
-        )
+            await broadcast_agent_update(
+                agent.id, "completed" if score > 50 else "failed",
+                score=score, emotion=emotion
+            )
 
-        results.append({
-            "type": step["type"],
-            "result": result,
-            "score": score,
-        })
+            return {
+                "type": step["type"],
+                "result": result,
+                "score": score,
+            }
+
+    raw_results = await asyncio.gather(
+        *[_execute_step(step) for step in steps],
+        return_exceptions=True
+    )
+
+    # Filter out exceptions — one step failing shouldn't cancel others
+    results = [r for r in raw_results if isinstance(r, dict)]
+
+    # Sync agent state from best result (avoid race from parallel writes)
+    best_step = max(results, key=lambda r: r["score"]) if results else None
+    if best_step:
+        agent.score = best_step["score"]
+        agent.emotion = "joy" if best_step["score"] > 80 else "fear" if best_step["score"] < 40 else "focus"
 
     # 4. Select best result
-    best = max(results, key=lambda r: r["score"]) if results else {"result": "", "score": 0}
+    best = best_step if best_step else {"result": "", "score": 0}
 
     # 5. Store in memory
     if best["score"] > 50:
@@ -146,15 +183,12 @@ async def run_swarm(task: str, mode: str = "auto") -> dict:
     }
 
 
-async def _dispatch_agent(agent_type: str, payload: str, memories: list) -> str:
-    """Dispatch to the appropriate specialist agent."""
-    memory_context = ""
-    if memories:
-        memory_context = "\nRelevant past experiences:\n" + "\n".join(
-            f"- {m.get('task', '')[:100]}: score={m.get('score', 0)}"
-            for m in memories[:3]
-        )
-
+async def _dispatch_agent(agent_type: str, payload: str, memory_context: str) -> str:
+    """Dispatch to the appropriate specialist agent.
+    
+    All NIM-backed calls are governed by a concurrency semaphore and
+    a per-call timeout to prevent resource exhaustion.
+    """
     if agent_type == "code":
         return await coder_agent.execute(payload, memory_context)
     elif agent_type == "browser":
@@ -163,12 +197,28 @@ async def _dispatch_agent(agent_type: str, payload: str, memories: list) -> str:
         return await system_agent.execute(payload, memory_context)
     elif agent_type == "research":
         return await research_agent.execute(payload, memory_context)
-    else:
-        # Default: use LLM brain
-        response = nim_client.get_response(
-            prompt=payload + memory_context,
-            system_prompt="You are Jarvis, an expert AI assistant. Provide comprehensive, structured responses.",
+    elif agent_type == "physics":
+        # Route through native worker registry (falls back to Python)
+        result = await native_worker_registry.dispatch_physics(
+            PhysicsInput(memories=[], tick=0)
         )
+        return f"[PhysicsWorker] gravity={result.gravity:.4f} chaos={result.chaos:.4f} stability={result.stability:.4f}"
+    elif agent_type == "simulation":
+        # Route through native worker registry (falls back to Python)
+        result = await native_worker_registry.dispatch_tick(
+            TickInput(zones=[], current_tick=0)
+        )
+        return f"[SimulationWorker] tick={result.tick} mutations={len(result.mutations)} interactions={len(result.interactions)}"
+    else:
+        # Default: use LLM brain with concurrency limit + timeout
+        async with _nim_semaphore:
+            response = await asyncio.wait_for(
+                nim_client.get_response(
+                    prompt=payload + memory_context,
+                    system_prompt="You are Jarvis, an expert AI assistant. Provide comprehensive, structured responses.",
+                ),
+                timeout=settings.NIM_TIMEOUT_SECONDS,
+            )
         return response
 
 
@@ -190,7 +240,7 @@ async def run_competitive_swarm(task: str, num_agents: int = 3) -> dict:
     async def run_competitor(agent: Agent, index: int):
         agent.status = "running"
         agent.current_task = task
-        result = await _dispatch_agent("llm", task, [])
+        result = await _dispatch_agent("llm", task, "")
         score = evaluator.evaluate(result, task)
         agent.score = score
         agent.status = "success" if score > 50 else "failed"

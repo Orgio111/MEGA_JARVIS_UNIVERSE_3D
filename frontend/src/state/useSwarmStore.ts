@@ -15,6 +15,9 @@ export interface Log {
   timestamp: string
   level: 'info' | 'warn' | 'error' | 'success'
   message: string
+  response?: string  // Full AI response text (not truncated)
+  taskName?: string  // Original task name for reference
+  score?: number     // Optional score for task_complete logs
 }
 
 export interface Memory {

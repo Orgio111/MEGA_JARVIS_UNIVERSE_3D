@@ -1,0 +1,201 @@
+// Physics Worker Service — gRPC contract for Rust/Go native modules.
+//
+// Once a native module (Rust or Go) implements this service, it can
+// replace the Python fallback by registering itself in the
+// NativeWorkerRegistry.  The Python orchestration layer calls through
+// the same ABC; it never knows whether the impl is Python or native.
+//
+// Build (example):
+//   python -m grpc_tools.protoc -I. --python_out=. --grpc_python_out=. physics_worker.proto
+
+syntax = "proto3";
+
+package jarvis.physics;
+
+option go_package = "github.com/jarvis/physics-worker";
+option java_package = "com.jarvis.physics";
+
+
+// ─── Physics Service ────────────────────────────────────────
+
+service PhysicsWorker {
+  // Compute universe physics state from memories and zone data.
+  rpc ComputePhysics(PhysicsInput) returns (PhysicsOutput);
+
+  // Derive terrain parameters from the physics state.
+  rpc GetTerrain(PhysicsOutput) returns (TerrainParams);
+
+  // Generate cosmic phenomena based on physics state.
+  rpc GetPhenomena(PhysicsOutput) returns (PhenomenaList);
+
+  // Reset the physics engine to initial state.
+  rpc Reset(Empty) returns (Empty);
+}
+
+
+// ─── Messages ───────────────────────────────────────────────
+
+message MemorySample {
+  string task = 1;
+  string result = 2;
+  double score = 3;
+  map<string, string> metadata = 4;
+}
+
+message ZoneState {
+  string id = 1;
+  string name = 2;
+  string zone_type = 3;
+  repeated double position = 4 [packed = true];
+  double size = 5;
+  double gravity = 6;
+  double chaos = 7;
+  double stability = 8;
+  int32 population = 9;
+  int32 civilization_level = 10;
+}
+
+message PhysicsInput {
+  repeated MemorySample memories = 1;
+  int64 tick = 2;
+  ZoneState zone = 3;
+  double global_gravity_base = 4;
+  double global_chaos_factor = 5;
+}
+
+message TerrainParams {
+  double height = 1;
+  double roughness = 2;
+  double density = 3;
+  double expansion = 4;
+  double color_intensity = 5;
+}
+
+message CosmicPhenomenon {
+  string type = 1;
+  double intensity = 2;
+  repeated double position = 3 [packed = true];
+}
+
+message PhenomenaList {
+  repeated CosmicPhenomenon items = 1;
+}
+
+message PhysicsOutput {
+  double gravity = 1;
+  double chaos = 2;
+  double stability = 3;
+  double expansion_rate = 4;
+  double complexity = 5;
+  double temperature = 6;
+  string emotion = 7;
+  TerrainParams terrain = 8;
+  repeated CosmicPhenomenon phenomena = 9;
+  double processing_time_ms = 10;
+}
+
+
+// ─── Civilization Service ───────────────────────────────────
+
+service CivilizationWorker {
+  rpc Update(CivilizationInput) returns (CivilizationOutput);
+  rpc Reset(Empty) returns (Empty);
+}
+
+message TaskOutcome {
+  double score = 1;
+  bool success = 2;
+  string task = 3;
+  string agent_id = 4;
+}
+
+message CivilizationInput {
+  TaskOutcome task_outcome = 1;
+  string zone_id = 2;
+  int32 current_population = 3;
+  double current_economy = 4;
+  double current_stability = 5;
+  int32 successful_tasks = 6;
+  int32 failed_tasks = 7;
+}
+
+message Building {
+  string type = 1;
+  int32 level = 2;
+  double productivity = 3;
+}
+
+message CivilizationOutput {
+  int32 population = 1;
+  double economy = 2;
+  double stability = 3;
+  double culture_score = 4;
+  int32 cities = 5;
+  int32 technology_level = 6;
+  bool collapse_risk = 7;
+  repeated Building buildings = 8;
+  string era = 9;
+  double processing_time_ms = 10;
+}
+
+
+// ─── Simulation Tick Service ────────────────────────────────
+
+service SimulationWorker {
+  rpc ExecuteTick(TickInput) returns (TickOutput);
+  rpc GetTickHistory(TickHistoryRequest) returns (TickHistoryResponse);
+  rpc Reset(Empty) returns (Empty);
+}
+
+message TickInput {
+  int64 current_tick = 1;
+  repeated ZoneState zones = 2;
+  repeated MemorySample memories = 3;
+  double tick_rate = 4;
+}
+
+message PhysicsMutation {
+  string zone_id = 1;
+  string property = 2;
+  double old_value = 3;
+  double new_value = 4;
+  string cause = 5;
+}
+
+message ZoneInteraction {
+  string zone_a_id = 1;
+  string zone_b_id = 2;
+  string interaction_type = 3;
+  string description = 4;
+  map<string, string> impact = 5;
+}
+
+message TickOutput {
+  int64 tick = 1;
+  repeated ZoneState zones_updated = 2;
+  repeated PhysicsMutation mutations = 3;
+  repeated ZoneInteraction interactions = 4;
+  double duration_ms = 5;
+  int32 zones_created = 6;
+  int32 zones_destroyed = 7;
+}
+
+message TickHistoryRequest {
+  int32 limit = 1;
+}
+
+message TickHistoryEntry {
+  int64 tick = 1;
+  double duration_ms = 2;
+  int32 mutations = 3;
+  int32 interactions = 4;
+}
+
+message TickHistoryResponse {
+  repeated TickHistoryEntry entries = 1;
+}
+
+
+// ─── Shared ─────────────────────────────────────────────────
+
+message Empty {}

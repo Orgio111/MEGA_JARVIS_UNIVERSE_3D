@@ -48,7 +48,7 @@ class GodAgent:
             return await self._analyze_system_state(payload.get("question", ""))
 
         else:
-            response = nim_client.get_response(
+            response = await nim_client.get_response(
                 prompt=f"Process this command: {command}\nPayload: {payload}",
                 system_prompt=GOD_SYSTEM_PROMPT,
             )
@@ -58,7 +58,7 @@ class GodAgent:
         """Assess the overall system state."""
         mem_stats = memory_client.get_stats()
 
-        assessment = nim_client.get_response(
+        assessment = await nim_client.get_response(
             prompt=f"""Assess this AI system:
 
 Memory Stats: {mem_stats}
@@ -85,7 +85,7 @@ Evaluate:
 
     async def _evolve_agents(self) -> dict:
         """Generate agent evolution strategies."""
-        response = nim_client.get_response(
+        response = await nim_client.get_response(
             prompt="Generate strategies for evolving our AI agents to be more capable, efficient, and autonomous.",
             system_prompt=GOD_SYSTEM_PROMPT,
         )
@@ -93,7 +93,7 @@ Evaluate:
 
     async def _generate_optimization_plan(self) -> dict:
         """Generate a system optimization plan."""
-        response = nim_client.get_response(
+        response = await nim_client.get_response(
             prompt="Create an optimization plan for this AI system to improve performance, memory usage, and response quality.",
             system_prompt=GOD_SYSTEM_PROMPT,
         )
@@ -101,7 +101,7 @@ Evaluate:
 
     async def _analyze_system_state(self, question: str) -> dict:
         """Analyze system state to answer a question."""
-        response = nim_client.get_response(
+        response = await nim_client.get_response(
             prompt=f"Analyze the system: {question}",
             system_prompt=GOD_SYSTEM_PROMPT,
         )

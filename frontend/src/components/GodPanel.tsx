@@ -5,7 +5,6 @@ import {
   CheckCircle, Wifi, WifiOff, XCircle,
 } from 'lucide-react'
 import { useSwarmStore } from '../state/useSwarmStore'
-import { useSwarmSocket } from '../hooks/useSwarmSocket'
 import { ErrorBoundary } from './ErrorBoundary'
 
 // ─── Command Definition ─────────────────────────────────────
@@ -38,9 +37,18 @@ let toastIdCounter = 0
 
 // ─── Main Component ─────────────────────────────────────────
 
+// Helper: send a message via the shared WebSocket (set in useSwarmSocket onopen)
+function sendSwarmMessage(data: unknown) {
+  try {
+    const ws = (window as any).__swarm_ws
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(data))
+    }
+  } catch {}
+}
+
 function GodPanelInner() {
   const { agents, universe, civilization, isConnected, lastCommandResult, setCommandResult, addLog } = useSwarmStore()
-  const { send } = useSwarmSocket()
 
   const [taskInput, setTaskInput] = useState('')
   const [isRunning, setIsRunning] = useState(false)
@@ -82,11 +90,11 @@ function GodPanelInner() {
       level: 'info',
       message: `God Panel: running task "${taskInput.substring(0, 50)}"`,
     })
-    send({ type: 'run_task', payload: taskInput })
+    sendSwarmMessage({ type: 'run_task', payload: { task: taskInput } })
     setTaskInput('')
     showToast('success', `Task queued: "${taskInput.substring(0, 40)}"`)
     setTimeout(() => setIsRunning(false), 2000)
-  }, [taskInput, isConnected, send, addLog, showToast])
+  }, [taskInput, isConnected, addLog, showToast])
 
   const handleGodCommand = useCallback(async (commandId: string) => {
     if (!isConnected) {
@@ -103,7 +111,7 @@ function GodPanelInner() {
 
     try {
       // Send command via WebSocket (fire-and-forget, result comes back async)
-      send({ type: 'god_command', payload: { command: commandId } })
+      sendSwarmMessage({ type: 'god_command', payload: { command: commandId } })
       setCommandResult(`Executing: ${commandId}`)
 
       // Optimistic: show success after a brief delay
@@ -135,7 +143,7 @@ function GodPanelInner() {
         message: `God Panel: "${commandId}" failed — ${msg}`,
       })
     }
-  }, [isConnected, send, addLog, showToast, setCommandResult])
+  }, [isConnected, addLog, showToast, setCommandResult])
 
   const handleRetry = useCallback((commandId: string) => {
     handleGodCommand(commandId)
@@ -143,14 +151,14 @@ function GodPanelInner() {
 
   const handleStopSwarm = useCallback(() => {
     if (!isConnected) return
-    send({ type: 'stop_swarm' })
+    sendSwarmMessage({ type: 'stop_swarm' })
     addLog({
       timestamp: new Date().toLocaleTimeString(),
       level: 'warn',
       message: 'God Panel: stopping swarm',
     })
     showToast('success', 'Swarm stop signal sent')
-  }, [isConnected, send, addLog, showToast])
+  }, [isConnected, addLog, showToast])
 
   return (
     <div className="h-full flex flex-col bg-jarvis-surface/50 relative">

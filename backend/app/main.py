@@ -5,6 +5,9 @@ Full God Version: 8-layer self-evolving autonomous system.
 
 import logging
 
+# Ensure all child loggers (nim_client, etc.) output to stdout
+logging.basicConfig(level=logging.INFO, format='%(asctime)s [%(levelname)s] %(name)s: %(message)s')
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -37,7 +40,7 @@ app.include_router(ws_router)
 @app.on_event("startup")
 async def startup_all():
     """Initialize all 8 God Version modules on startup."""
-    # ─── Layer 0: Core validation ──────────────────────────────────
+    # ─── Layer 0: Core validation + warmup ────────────────────────
     if not settings.NVIDIA_API_KEY:
         logger.warning(
             "⚠️  NVIDIA_API_KEY is not set! LLM brain will use fallback mode. "
@@ -45,6 +48,9 @@ async def startup_all():
         )
     else:
         logger.info("✅ NVIDIA NIM API key configured")
+        # Warm up the connection pool to prevent first-request cold start
+        from app.llm.nim_client import nim_client
+        await nim_client.warmup()
 
     # ─── Layer 1: Event OS Kernel (must start first) ───────────────
     from app.core.event_kernel import event_bus
@@ -81,6 +87,11 @@ async def startup_all():
     await runtime_monitor.start_monitoring(interval_seconds=30)
     logger.info("✅ [Layer 7] DevOps Runtime Monitor started (check every 30s)")
 
+    # ─── Layer 8: Native Worker Gateway Contracts ──────────────────
+    from app.native import init_native_workers
+    await init_native_workers()
+    logger.info("✅ [Layer 8] Native Worker Gateway Contracts initialized (Python fallbacks active)")
+
     # ─── Final status ──────────────────────────────────────────────
     logger.info(f"🌐 NIM model: {settings.NIM_MODEL}")
     logger.info(f"🧠 Qdrant: {settings.QDRANT_HOST}:{settings.QDRANT_PORT}")
@@ -96,12 +107,14 @@ async def shutdown_all():
     from app.core.event_kernel import event_bus
     from app.core.devops_runtime import runtime_monitor
     from app.memory.living_memory import living_memory
+    from app.llm.nim_client import nim_client
 
     await full_universe.stop()
     await god_meta_loop.stop_monitoring()
     await event_bus.stop()
     await runtime_monitor.stop_monitoring()
     await living_memory.decay_engine.stop_decay_loop()
+    await nim_client.close()
     logger.info("🛑 All God Version modules shut down gracefully")
 
 

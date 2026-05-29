@@ -3,6 +3,8 @@ Planner Agent — breaks down user tasks into executable steps.
 Routes tasks to appropriate specialist agents.
 """
 
+import re
+
 from app.llm.nim_client import nim_client
 
 
@@ -20,21 +22,36 @@ For each task, determine:
 
 Return your analysis in structured form."""
 
-    def plan(self, task: str) -> list:
-        """Decompose a task into a list of execution steps."""
-        # First, try LLM-based planning
-        try:
-            response = nim_client.structured_response(
-                prompt=f"Break this task into execution steps:\n\n{task}",
-                system_prompt=self.PLANNER_SYSTEM_PROMPT,
-            )
-            if isinstance(response, dict) and "steps" in response:
-                return response["steps"]
-        except Exception:
-            pass
-
-        # Fallback: rule-based planning
-        return self._rule_based_plan(task)
+    async def plan(self, task: str) -> list:
+        """Decompose a task into a list of execution steps.
+        
+        Uses rule-based planning first for speed.
+        Falls back to LLM only for tasks with multiple intent keywords.
+        """
+        # Start with fast rule-based planning
+        steps = self._rule_based_plan(task)
+        
+        # Only use LLM planning for multi-intent tasks (2+ keyword categories)
+        complex_keywords = {"search", "find", "code", "write", "implement", "build",
+                          "analyze", "research", "deploy", "compare", "test", "debug"}
+        task_words = set(re.sub(r'[^\w\s]', '', task.lower()).split())
+        matched = len(complex_keywords & task_words)
+        
+        if matched >= 2:
+            try:
+                response = await nim_client.structured_response(
+                    prompt=f"Break this task into execution steps:\n\n{task}",
+                    system_prompt=self.PLANNER_SYSTEM_PROMPT,
+                )
+                if isinstance(response, dict) and "steps" in response:
+                    llm_steps = response["steps"]
+                    if (isinstance(llm_steps, list)
+                            and all(isinstance(s, dict) and "type" in s and "payload" in s for s in llm_steps)):
+                        return llm_steps
+            except Exception:
+                pass
+        
+        return steps
 
     def _rule_based_plan(self, task: str) -> list:
         """Simple rule-based task decomposition."""

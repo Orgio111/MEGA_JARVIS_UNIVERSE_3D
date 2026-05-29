@@ -116,7 +116,7 @@ class CloneEngine:
 
     async def evolve_system_config(self, config: dict) -> dict:
         """Evolve system configuration through mutation."""
-        response = nim_client.structured_response(
+        response = await nim_client.structured_response(
             prompt=f"""Evolve this AI system configuration:
 
 Current config:

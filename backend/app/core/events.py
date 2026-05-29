@@ -1,43 +1,133 @@
 """
 Shared WebSocket event bus — breaks circular import between swarm_engine and websocket.
 Both modules import broadcast functions from here instead of from each other.
+
+Includes:
+- Consistent message framing (MessageFrame)
+- Per-connection send queues with backpressure
+- Connection-scoped task tracking for safe cleanup
 """
 
+import asyncio
 import json
 import logging
-from typing import Set, Optional
+import time
+import uuid
+from dataclasses import dataclass, field
+from typing import Optional
 
 from fastapi import WebSocket
 
 logger = logging.getLogger(__name__)
 
 
+@dataclass
+class MessageFrame:
+    """Consistent message frame for all WebSocket communication."""
+    frame_type: str
+    payload: dict = field(default_factory=dict)
+    agent_id: Optional[str] = None
+    ts: float = field(default_factory=time.time)
+
+
 class ConnectionManager:
-    """Manages active WebSocket connections."""
+    """Manages active WebSocket connections with per-client send queues.
+    
+    Each connection gets an async send queue + background sender loop so
+    that a slow consumer never blocks the entire broadcast. When a queue
+    is full, the **oldest** message is dropped (backpressure policy).
+    """
 
-    def __init__(self):
-        self.active: Set[WebSocket] = set()
+    def __init__(self, send_queue_maxsize: int = 50):
+        self._connections: dict[str, dict] = {}  # conn_id → {ws, queue, sender_task, active_tasks}
+        self._send_queue_maxsize = send_queue_maxsize
 
-    async def connect(self, ws: WebSocket):
+    async def connect(self, ws: WebSocket) -> str:
+        """Accept a WebSocket and return a unique connection ID."""
         await ws.accept()
-        self.active.add(ws)
+        conn_id = f"conn-{uuid.uuid4().hex[:8]}"
+        queue: asyncio.Queue[MessageFrame] = asyncio.Queue(maxsize=self._send_queue_maxsize)
+        sender_task = asyncio.create_task(self._sender_loop(conn_id, ws, queue))
+        self._connections[conn_id] = {
+            "ws": ws,
+            "queue": queue,
+            "sender_task": sender_task,
+            "active_tasks": set(),
+        }
+        logger.info(f"WebSocket connected: {conn_id}")
+        return conn_id
 
-    def disconnect(self, ws: WebSocket):
-        self.active.discard(ws)
+    def disconnect(self, conn_id: str):
+        """Disconnect a client and cancel all its active tasks."""
+        conn = self._connections.pop(conn_id, None)
+        if conn:
+            conn["sender_task"].cancel()
+            for task in list(conn["active_tasks"]):
+                task.cancel()
+            logger.info(f"WebSocket disconnected: {conn_id}")
+
+    async def _sender_loop(self, conn_id: str, ws: WebSocket, queue: asyncio.Queue):
+        """Background task: drain the send queue and write to the WebSocket."""
+        try:
+            while True:
+                frame = await queue.get()
+                try:
+                    msg = {
+                        "frame_type": frame.frame_type,
+                        "ts": frame.ts,
+                        "payload": frame.payload,
+                    }
+                    if frame.agent_id:
+                        msg["agent_id"] = frame.agent_id
+                    await ws.send_json(msg)
+                except Exception:
+                    self.disconnect(conn_id)
+                    break
+        except asyncio.CancelledError:
+            pass
 
     async def broadcast(self, message: dict):
-        """Send a message to all connected clients."""
-        dead = set()
-        for ws in self.active:
+        """Send a message to all connected clients via their per-connection queues.
+        
+        If a client's queue is full, the **oldest** queued message is dropped
+        to prevent backpressure from propagating to the producer.
+        """
+        frame = MessageFrame(
+            frame_type=message.get("type", "unknown"),
+            payload=message.get("data", {}),
+        )
+        # Extract agent_id from nested data if present
+        data = message.get("data", {})
+        if isinstance(data, dict):
+            frame.agent_id = data.get("agent_id")
+
+        dead = []
+        for conn_id, conn in self._connections.items():
             try:
-                await ws.send_json(message)
+                conn["queue"].put_nowait(frame)
+            except asyncio.QueueFull:
+                # Backpressure: drop oldest queued message
+                try:
+                    conn["queue"].get_nowait()
+                    conn["queue"].put_nowait(frame)
+                except (asyncio.QueueEmpty, asyncio.QueueFull):
+                    pass
             except Exception:
-                dead.add(ws)
-        self.active -= dead
+                dead.append(conn_id)
+
+        for conn_id in dead:
+            self.disconnect(conn_id)
+
+    def track_task(self, conn_id: str, task: asyncio.Task):
+        """Associate a task with a connection so it can be cancelled on disconnect."""
+        conn = self._connections.get(conn_id)
+        if conn:
+            conn["active_tasks"].add(task)
+            task.add_done_callback(lambda t: conn["active_tasks"].discard(t))
 
     @property
     def connection_count(self) -> int:
-        return len(self.active)
+        return len(self._connections)
 
 
 # Singleton manager

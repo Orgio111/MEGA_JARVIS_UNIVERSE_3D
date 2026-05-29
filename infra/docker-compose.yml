@@ -8,9 +8,8 @@ services:
     container_name: jarvis-backend
     ports:
       - "8000:8000"
+    env_file: ../backend/.env
     environment:
-      - NVIDIA_API_KEY=${NVIDIA_API_KEY:-}
-      - NIM_MODEL=meta/llama-3.1-70b-instruct
       - QDRANT_HOST=qdrant
       - QDRANT_PORT=6333
       - REDIS_HOST=redis
@@ -91,8 +90,8 @@ services:
       dockerfile: Dockerfile
     container_name: jarvis-worker
     command: python -m app.workers.worker
+    env_file: ../backend/.env
     environment:
-      - NVIDIA_API_KEY=${NVIDIA_API_KEY:-}
       - QDRANT_HOST=qdrant
       - QDRANT_PORT=6333
       - REDIS_HOST=redis

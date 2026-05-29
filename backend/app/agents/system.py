@@ -18,7 +18,7 @@ class SystemAgent:
 
     async def execute(self, task: str, context: str = "") -> str:
         """Execute a system-related task."""
-        response = nim_client.get_response(
+        response = await nim_client.get_response(
             prompt=task + context,
             system_prompt="""You are a system administration expert.
 Provide clear command-line instructions, scripts, and explanations.
@@ -51,7 +51,7 @@ Always include safety warnings for destructive operations.""",
 
     async def analyze_logs(self, logs: str) -> str:
         """Analyze system logs for issues."""
-        response = nim_client.get_response(
+        response = await nim_client.get_response(
             prompt=f"""Analyze these system logs:
 
 {logs[:3000]}

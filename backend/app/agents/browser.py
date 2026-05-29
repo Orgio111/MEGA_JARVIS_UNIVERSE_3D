@@ -26,7 +26,7 @@ class BrowserAgent:
         """Execute a browser/web research task."""
         full_prompt = task + context
 
-        response = nim_client.get_response(
+        response = await nim_client.get_response(
             prompt=full_prompt,
             system_prompt=BROWSER_SYSTEM_PROMPT,
         )
@@ -34,7 +34,7 @@ class BrowserAgent:
 
     async def search(self, query: str) -> str:
         """Simulate a web search."""
-        response = nim_client.get_response(
+        response = await nim_client.get_response(
             prompt=f"Search for: {query}\n\nProvide a summary of what would be found.",
             system_prompt=BROWSER_SYSTEM_PROMPT,
         )
@@ -42,7 +42,7 @@ class BrowserAgent:
 
     async def analyze_page(self, url: str, content: str) -> str:
         """Analyze the content of a web page."""
-        response = nim_client.get_response(
+        response = await nim_client.get_response(
             prompt=f"""Analyze this web page content from {url}:
 
 {content[:3000]}
@@ -59,7 +59,7 @@ Extract:
     async def extract_data(self, content: str, schema: Optional[dict] = None) -> str:
         """Extract structured data from web content."""
         schema_str = f"\nTarget schema: {schema}" if schema else ""
-        response = nim_client.get_response(
+        response = await nim_client.get_response(
             prompt=f"""Extract structured data from this content:{schema_str}
 
 Content:
