@@ -1,0 +1,47 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #1e1e2e #0a0a0f;
+  }
+
+  body {
+    margin: 0;
+    font-family: 'Inter', system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+  }
+}
+
+@layer components {
+  .glass-panel {
+    @apply bg-jarvis-surface/80 backdrop-blur-xl border border-jarvis-border rounded-xl;
+  }
+
+  .glow-border {
+    @apply border border-jarvis-accent/30 shadow-[0_0_15px_rgba(0,212,255,0.1)];
+  }
+
+  .status-dot {
+    @apply w-2 h-2 rounded-full inline-block;
+  }
+
+  .status-dot--running {
+    @apply bg-jarvis-accent animate-pulse-glow;
+  }
+
+  .status-dot--success {
+    @apply bg-jarvis-success;
+  }
+
+  .status-dot--failed {
+    @apply bg-jarvis-danger;
+  }
+
+  .status-dot--idle {
+    @apply bg-jarvis-dim;
+  }
+}
